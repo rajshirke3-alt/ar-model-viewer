@@ -1,5 +1,6 @@
 package com.arviewer.glb
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -23,21 +24,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 
-/**
- * AR Model Viewer
- *
- * Architecture:
- *  - A local WebView hosts Google's <model-viewer> web component, which natively
- *    handles GLB parsing/rendering, pinch-zoom/drag rotation, scaling, and AR
- *    (via WebXR / Scene Viewer / Quick Look) with automatic feature detection.
- *  - GLB files picked by the user are validated (magic-number + size checks),
- *    copied into app-private storage, and served to the WebView over a safe
- *    https://appassets.androidx.startup.local/ virtual domain using
- *    WebViewAssetLoader — avoiding file:// and CORS restrictions entirely.
- *  - AR requires no ARCore at install/runtime: manifest declares AR features as
- *    optional, and the web layer hides the AR button and falls back to a fully
- *    interactive 3D viewer whenever `canActivateAR` is false.
- */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
@@ -47,8 +33,8 @@ class MainActivity : AppCompatActivity() {
 
     private val modelsDirName = "models"
     private val currentModelFileName = "current_model.glb"
-    private val maxFileSizeBytes = 300L * 1024 * 1024 // 300 MB hard ceiling
-    private val warnFileSizeBytes = 150L * 1024 * 1024 // 150 MB soft warning
+    private val maxFileSizeBytes = 300L * 1024 * 1024
+    private val warnFileSizeBytes = 150L * 1024 * 1024
 
     private val pickGlbLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -65,7 +51,8 @@ class MainActivity : AppCompatActivity() {
         uploadButton = findViewById(R.id.uploadButton)
         progressBar = findViewById(R.id.copyProgress)
 
-        assetLoader = WebViewAssetLoader.Builder().setDomain("appassets.androidx.startup.local")
+        assetLoader = WebViewAssetLoader.Builder()
+            .setDomain("appassets.androidx.startup.local")
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .addPathHandler(
                 "/models/",
@@ -104,6 +91,44 @@ class MainActivity : AppCompatActivity() {
                 return assetLoader.shouldInterceptRequest(request.url)
             }
 
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                val url = request.url.toString()
+                if (url.startsWith("intent://")) {
+                    try {
+                        val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+                        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                        intent.component = null
+                        intent.selector = null
+                        if (intent.resolveActivity(packageManager) != null) {
+                            startActivity(intent)
+                        } else {
+                            val fallbackUrl = intent.getStringExtra("browser_fallback_url")
+                            if (fallbackUrl != null) {
+                                view.loadUrl(fallbackUrl)
+                            } else {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "AR viewer isn't available on this device.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("ARModelViewer", "Failed to launch AR intent", e)
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Couldn't launch AR viewer.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return true
+                }
+                return false
+            }
+
             override fun onReceivedError(
                 view: WebView?,
                 request: WebResourceRequest?,
@@ -115,7 +140,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Minimal JS<->Kotlin bridge so the web layer can pull localized strings and report state. */
     inner class JsBridge {
         @JavascriptInterface
         fun getEmptyHint(): String = getString(R.string.hint_no_model)
@@ -128,7 +152,7 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun onModelLoaded() {
-            runOnUiThread { /* hook for analytics/state if needed later */ }
+            runOnUiThread { }
         }
 
         @JavascriptInterface
@@ -165,7 +189,7 @@ class MainActivity : AppCompatActivity() {
                 val displayName = queryDisplayName(uri) ?: ""
                 val looksLikeGlb = displayName.lowercase().endsWith(".glb") ||
                         displayName.lowercase().endsWith(".gltf") ||
-                        displayName.isEmpty() // some pickers don't return a name; fall back to content sniff
+                        displayName.isEmpty()
 
                 if (!looksLikeGlb && displayName.isNotEmpty()) {
                     errorMsg = getString(R.string.toast_invalid_file)
@@ -179,7 +203,7 @@ class MainActivity : AppCompatActivity() {
                         if (ok) {
                             success = true
                             if (sizeBytes != null && sizeBytes > warnFileSizeBytes) {
-                                errorMsg = getString(R.string.toast_file_too_large) // reused as a warning, non-fatal
+                                errorMsg = getString(R.string.toast_file_too_large)
                             }
                         } else {
                             errorMsg = getString(R.string.toast_invalid_file)
@@ -208,7 +232,6 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 if (finalError != null && finalSuccess) {
-                    // Soft warning (e.g., large file) — still proceed to load.
                     Toast.makeText(this, finalError, Toast.LENGTH_LONG).show()
                 }
                 if (finalSuccess) {
@@ -222,11 +245,6 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    /**
-     * Copies the picked file to app-private storage while validating it's a real
-     * glTF-Binary file (checks the "glTF" magic header), not just trusting the
-     * file extension. This is the core "fool-proof" safety check.
-     */
     private fun copyAndValidateGlb(uri: Uri, destFile: File): Boolean {
         val input: InputStream = contentResolver.openInputStream(uri) ?: return false
         input.use { inStream ->
@@ -234,14 +252,11 @@ class MainActivity : AppCompatActivity() {
             val readCount = inStream.read(header)
 
             val isGlb = readCount == 4 &&
-                    header[0] == 0x67.toByte() && // 'g'
-                    header[1] == 0x6C.toByte() && // 'l'
-                    header[2] == 0x54.toByte() && // 'T'
-                    header[3] == 0x46.toByte()    // 'F'
+                    header[0] == 0x67.toByte() &&
+                    header[1] == 0x6C.toByte() &&
+                    header[2] == 0x54.toByte() &&
+                    header[3] == 0x46.toByte()
 
-            // Allow plain-text .gltf (JSON) as a lenient fallback since some users
-            // may pick a .gltf; model-viewer can still attempt to load it, though
-            // GLB is the primary supported/validated format.
             val isPossiblyGltfJson = !isGlb && header.isNotEmpty() &&
                     (header[0] == '{'.code.toByte())
 
