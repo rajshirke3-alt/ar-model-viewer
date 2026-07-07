@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity() {
         uploadButton = findViewById(R.id.uploadButton)
         progressBar = findViewById(R.id.copyProgress)
 
-        assetLoader = WebViewAssetLoader.Builder()
+        assetLoader = WebViewAssetLoader.Builder().setDomain("appassets.androidx.startup.local")
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .addPathHandler(
                 "/models/",
