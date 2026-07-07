@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>AR Model Viewer</title>
+<script src="model-viewer.min.js" type="module"></script>
+<style>
+  :root {
+    --bg: #12141a;
+    --panel: rgba(18, 20, 26, 0.86);
+    --accent: #00d1b2;
+    --primary: #1f6feb;
+    --text: #f5f7fa;
+    --muted: #9aa3b2;
+  }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, Roboto, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  #stage { position: fixed; inset: 0; }
+
+  model-viewer {
+    width: 100%; height: 100%;
+    --poster-color: transparent;
+    background: radial-gradient(circle at 50% 40%, #1b1e28 0%, #0d0f14 100%);
+  }
+
+  #empty-state {
+    position: fixed; inset: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 32px;
+    gap: 10px;
+  }
+  #empty-state .icon { font-size: 52px; opacity: 0.5; margin-bottom: 4px; }
+  #empty-state p { color: var(--muted); font-size: 15px; line-height: 1.5; max-width: 280px; margin: 0; }
+
+  #top-bar {
+    position: fixed; top: 0; left: 0; right: 0;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 14px; z-index: 20;
+    pointer-events: none;
+  }
+  #top-bar > * { pointer-events: auto; }
+  .pill {
+    background: var(--panel); backdrop-filter: blur(6px);
+    border-radius: 20px; padding: 6px 12px; font-size: 12px; color: var(--muted);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #4caf50; }
+  .dot.off { background: #6b7280; }
+
+  #controls {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: linear-gradient(to top, rgba(10,11,15,0.95), rgba(10,11,15,0.0));
+    padding: 18px 16px 22px;
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+  }
+  #controls.visible { display: flex; }
+
+  .row { display: flex; align-items: center; gap: 10px; }
+  .row label { font-size: 12px; color: var(--muted); width: 46px; flex-shrink: 0; }
+  input[type="range"] {
+    -webkit-appearance: none; flex: 1; height: 4px; border-radius: 4px;
+    background: rgba(255,255,255,0.18); outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--accent); cursor: pointer; border: 2px solid #0d0f14;
+  }
+  #scaleValue { font-size: 12px; color: var(--text); width: 46px; text-align: right; }
+
+  .btn-row { display: flex; gap: 10px; }
+  button.action {
+    flex: 1;
+    border: none; border-radius: 12px; padding: 12px 10px;
+    font-size: 13px; font-weight: 600; color: var(--text);
+    background: rgba(255,255,255,0.08);
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  button.action:active { background: rgba(255,255,255,0.18); }
+  button.action.primary { background: var(--primary); }
+  button.action.rotate.active { background: var(--accent); color: #0d0f14; }
+
+  #ar-fallback-banner {
+    position: fixed; left: 12px; right: 12px; bottom: 190px;
+    background: rgba(31, 111, 235, 0.14);
+    border: 1px solid rgba(31, 111, 235, 0.4);
+    border-radius: 12px; padding: 10px 14px;
+    font-size: 12.5px; color: #cfe0ff; line-height: 1.4;
+    display: none; z-index: 19;
+  }
+  #ar-fallback-banner.visible { display: block; }
+
+  #load-error {
+    position: fixed; left: 12px; right: 12px; top: 60px;
+    background: rgba(220, 53, 69, 0.16);
+    border: 1px solid rgba(220, 53, 69, 0.45);
+    border-radius: 12px; padding: 10px 14px;
+    font-size: 12.5px; color: #ffd7db;
+    display: none; z-index: 22;
+  }
+  #load-error.visible { display: block; }
+
+  #progress-wrap {
+    position: fixed; left: 0; right: 0; top: 0; height: 3px; z-index: 25;
+    background: transparent; display: none;
+  }
+  #progress-wrap.visible { display: block; }
+  #progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width 0.15s ease; }
+
+  /* Hide the built-in default AR button; we render our own styled one in the controls bar */
+  model-viewer::part(default-ar-button) { display: none; }
+</style>
+</head>
+<body>
+
+  <div id="progress-wrap"><div id="progress-bar"></div></div>
+
+  <div id="top-bar">
+    <div class="pill" id="statusPill"><span class="dot off" id="statusDot"></span><span id="statusText">No model</span></div>
+    <div class="pill" id="arPill" style="display:none;"><span id="arText">AR: checking…</span></div>
+  </div>
+
+  <div id="load-error"></div>
+  <div id="ar-fallback-banner"></div>
+
+  <div id="empty-state">
+    <div class="icon">◭</div>
+    <p id="emptyHint"></p>
+  </div>
+
+  <div id="stage"></div>
+
+  <div id="controls">
+    <div class="row">
+      <label>Scale</label>
+      <input type="range" id="scaleSlider" min="10" max="300" value="100" />
+      <div id="scaleValue">1.00x</div>
+    </div>
+    <div class="btn-row">
+      <button class="action rotate" id="rotateBtn">⟳ Auto-Rotate</button>
+      <button class="action" id="resetBtn">⤺ Reset</button>
+      <button class="action primary" id="arBtn" style="display:none;">📱 View in AR</button>
+    </div>
+  </div>
+
+<script>
+  const emptyState = document.getElementById('empty-state');
+  const stage = document.getElementById('stage');
+  const controls = document.getElementById('controls');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const arPill = document.getElementById('arPill');
+  const arText = document.getElementById('arText');
+  const loadError = document.getElementById('load-error');
+  const arBanner = document.getElementById('ar-fallback-banner');
+  const progressWrap = document.getElementById('progress-wrap');
+  const progressBar = document.getElementById('progress-bar');
+  const scaleSlider = document.getElementById('scaleSlider');
+  const scaleValue = document.getElementById('scaleValue');
+  const rotateBtn = document.getElementById('rotateBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const arBtn = document.getElementById('arBtn');
+  const emptyHint = document.getElementById('emptyHint');
+
+  emptyHint.textContent = (window.AndroidBridge && AndroidBridge.getEmptyHint)
+    ? AndroidBridge.getEmptyHint()
+    : 'No model loaded yet. Tap "Upload GLB Model" to begin.';
+
+  let mv = null;
+  let autoRotating = false;
+
+  function showError(msg) {
+    loadError.textContent = msg;
+    loadError.classList.add('visible');
+    setTimeout(() => loadError.classList.remove('visible'), 6000);
+  }
+
+  function buildViewer(src) {
+    if (mv) { mv.remove(); mv = null; }
+    stage.innerHTML = '';
+    const el = document.createElement('model-viewer');
+    el.setAttribute('src', src);
+    el.setAttribute('ar', '');
+    el.setAttribute('ar-modes', 'webxr scene-viewer quick-look');
+    el.setAttribute('ar-scale', 'auto');
+    el.setAttribute('ar-placement', 'floor');
+    el.setAttribute('camera-controls', '');
+    el.setAttribute('touch-action', 'pan-y');
+    el.setAttribute('interaction-prompt', 'none');
+    el.setAttribute('shadow-intensity', '1');
+    el.setAttribute('shadow-softness', '0.8');
+    el.setAttribute('exposure', '1.0');
+    el.setAttribute('environment-image', 'neutral');
+    el.setAttribute('camera-orbit', '0deg 75deg 105%');
+    el.setAttribute('min-camera-orbit', 'auto auto 5%');
+    el.setAttribute('max-camera-orbit', 'auto auto 400%');
+    el.setAttribute('loading', 'eager');
+    el.setAttribute('reveal', 'auto');
+
+    el.addEventListener('progress', (ev) => {
+      const p = Math.round((ev.detail.totalProgress || 0) * 100);
+      progressWrap.classList.add('visible');
+      progressBar.style.width = p + '%';
+      if (p >= 100) {
+        setTimeout(() => progressWrap.classList.remove('visible'), 300);
+      }
+    });
+
+    el.addEventListener('error', (ev) => {
+      console.log('model-viewer error', ev.detail);
+      showError((window.AndroidBridge && AndroidBridge.getLoadErrorText) ? AndroidBridge.getLoadErrorText() : "Couldn't load the model. The file may be corrupted or too large.");
+      statusDot.classList.add('off');
+      statusText.textContent = 'Load failed';
+      if (window.AndroidBridge && AndroidBridge.onModelError) AndroidBridge.onModelError(String(ev.detail && ev.detail.type || 'error'));
+    });
+
+    el.addEventListener('load', () => {
+      statusDot.classList.remove('off');
+      statusText.textContent = 'Model ready';
+      controls.classList.add('visible');
+      emptyState.style.display = 'none';
+
+      // Feature-detect AR support AFTER the model is ready.
+      // This is what lets the viewer work perfectly on devices without ARCore:
+      // if canActivateAR is false, we simply hide the AR button and keep the
+      // regular interactive 3D viewer (rotate / pan / zoom / scale) fully working.
+      setTimeout(() => {
+        if (el.canActivateAR) {
+          arPill.style.display = 'flex';
+          arText.textContent = 'AR: Available';
+          arBtn.style.display = 'flex';
+          arBanner.classList.remove('visible');
+        } else {
+          arPill.style.display = 'flex';
+          arText.textContent = 'AR: Not available';
+          arBtn.style.display = 'none';
+          arBanner.textContent = (window.AndroidBridge && AndroidBridge.getArNotSupportedText) ? AndroidBridge.getArNotSupportedText() : "AR isn't available on this device, so you're seeing the interactive 3D preview instead. You can still rotate, zoom and scale the model normally.";
+          arBanner.classList.add('visible');
+          setTimeout(() => arBanner.classList.remove('visible'), 7000);
+        }
+      }, 400);
+
+      if (window.AndroidBridge && AndroidBridge.onModelLoaded) AndroidBridge.onModelLoaded();
+    });
+
+    stage.appendChild(el);
+    mv = el;
+
+    // reset UI state
+    scaleSlider.value = 100;
+    scaleValue.textContent = '1.00x';
+    autoRotating = false;
+    rotateBtn.classList.remove('active');
+  }
+
+  scaleSlider.addEventListener('input', () => {
+    if (!mv) return;
+    const v = (parseInt(scaleSlider.value, 10) / 100).toFixed(2);
+    mv.setAttribute('scale', `${v} ${v} ${v}`);
+    scaleValue.textContent = v + 'x';
+  });
+
+  rotateBtn.addEventListener('click', () => {
+    if (!mv) return;
+    autoRotating = !autoRotating;
+    if (autoRotating) {
+      mv.setAttribute('auto-rotate', '');
+      rotateBtn.classList.add('active');
+    } else {
+      mv.removeAttribute('auto-rotate');
+      rotateBtn.classList.remove('active');
+    }
+  });
+
+  resetBtn.addEventListener('click', () => {
+    if (!mv) return;
+    mv.setAttribute('camera-orbit', '0deg 75deg 105%');
+    mv.setAttribute('scale', '1 1 1');
+    scaleSlider.value = 100;
+    scaleValue.textContent = '1.00x';
+    mv.removeAttribute('auto-rotate');
+    autoRotating = false;
+    rotateBtn.classList.remove('active');
+  });
+
+  arBtn.addEventListener('click', () => {
+    if (mv && mv.canActivateAR) {
+      mv.activateAR();
+    }
+  });
+
+  // Called from native Android code (MainActivity) whenever a new GLB is picked/copied in.
+  function loadModel(url) {
+    emptyState.style.display = 'none';
+    loadError.classList.remove('visible');
+    buildViewer(url);
+  }
+
+  // Expose to Android via evaluateJavascript()
+  window.loadModel = loadModel;
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+<resources>
+    <color name="brand_primary">#1F6FEB</color>
+    <color name="brand_primary_dark">#0D4FBF</color>
+    <color name="brand_accent">#00D1B2</color>
+    <color name="surface_dark">#12141A</color>
+    <color name="surface_light">#FFFFFF</color>
+    <color name="text_light">#F5F7FA</color>
+    <color name="text_muted">#9AA3B2</color>
+</resources>

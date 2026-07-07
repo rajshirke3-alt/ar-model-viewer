@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">AR Model Viewer</string>
+    <string name="btn_upload">Upload GLB Model</string>
+    <string name="btn_reset">Reset View</string>
+    <string name="hint_no_model">No model loaded yet.\nTap \"Upload GLB Model\" to begin.</string>
+    <string name="toast_invalid_file">That file doesn\'t look like a valid .glb model. Please pick a real glTF-Binary (.glb) file.</string>
+    <string name="toast_load_error">Couldn\'t load the model. The file may be corrupted or too large.</string>
+    <string name="toast_file_too_large">This file is larger than 150 MB, which may cause slow loading on some devices.</string>
+    <string name="ar_not_supported">AR isn\'t available on this device, so you\'re seeing the interactive 3D preview instead. You can still rotate, zoom and scale the model normally.</string>
+</resources>
